@@ -65,7 +65,24 @@ class ConversationService:
             for key, value in fields.items()
             if key in {"title", "pinned", "archived"} and value is not None
         }
-        self.get_conversation(conversation_id)
+        current = self.get_conversation(conversation_id)
+        if "project_id" in fields and fields["project_id"] is not None:
+            target = fields["project_id"] or None
+            if target:
+                project_service.get_project(target)
+            if target != current["project_id"]:
+                with get_conn() as conn:
+                    conn.execute(
+                        "UPDATE conversations SET project_id = ? WHERE id = ?", (target, conversation_id)
+                    )
+                    # Anexos da conversa acompanham a mudança de projeto.
+                    conn.execute(
+                        "UPDATE documents SET project_id = ? WHERE conversation_id = ?",
+                        (target, conversation_id),
+                    )
+                    log_activity(
+                        conn, "conversation.moved", {"title": current["title"]}, target or current["project_id"]
+                    )
         if allowed:
             assignments = ", ".join(f"{key} = ?" for key in allowed)
             with get_conn() as conn:

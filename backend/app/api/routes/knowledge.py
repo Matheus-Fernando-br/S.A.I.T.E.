@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from app.core.config import config
 from app.core.security import ingest_limiter
-from app.schemas.chat import Scope, SearchRequest, URLImport
+from app.schemas.chat import LearnedCreate, LearnedUpdate, Scope, SearchRequest, URLImport, URLPreview
 from app.services.knowledge.retrieval import retrieve
 from app.services.knowledge.service import knowledge_service
 from app.services.settings import get_settings
@@ -61,6 +61,36 @@ async def import_url(payload: URLImport):
         "document": document,
         "created": created,
     }
+
+
+@router.post("/preview/file", dependencies=[Depends(ingest_limiter)])
+async def preview_file(file: UploadFile = File(...)):
+    """Lê o arquivo e devolve título, assunto, frase e resumo em Markdown. Não salva nada."""
+    data = await file.read(config.max_upload_bytes + 1)
+    return {"preview": await knowledge_service.preview_file(file.filename or "arquivo", data)}
+
+
+@router.post("/preview/url", dependencies=[Depends(ingest_limiter)])
+async def preview_url(payload: URLPreview):
+    """Captura a página e devolve o resumo proposto. Não salva nada."""
+    return {"preview": await knowledge_service.preview_url(payload.url)}
+
+
+@router.post("/learned")
+def create_learned(payload: LearnedCreate):
+    """Confirma a importação: salva só o resumo e indexa para consulta."""
+    return {"document": knowledge_service.create_learned(**payload.model_dump())}
+
+
+@router.patch("/documents/{document_id}")
+def update_learned(document_id: str, payload: LearnedUpdate):
+    """Edita título, assunto, frase ou resumo (resumo alterado é reindexado)."""
+    return {"document": knowledge_service.update_learned(document_id, **payload.model_dump())}
+
+
+@router.get("/storage")
+def storage():
+    return knowledge_service.storage()
 
 
 @router.post("/reindex", dependencies=[Depends(ingest_limiter)])

@@ -1,8 +1,12 @@
 "use client";
 
 import {
+  BookOpen,
   Bot,
   Brain,
+  ExternalLink,
+  Search,
+  Server,
   Cpu,
   Database,
   Download,
@@ -22,6 +26,7 @@ import {
 import { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { useApp } from "@/components/AppProvider";
+import KnowledgeManager from "@/components/KnowledgeManager";
 import Button from "@/components/ui/Button";
 import { Card, EmptyState, ErrorState, inputClass, PageHeader, StatusDot } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
@@ -39,7 +44,14 @@ import {
   getAgentAudit,
   getAISettings,
   getConnection,
+  Citation,
   getDiskUsage,
+  getKnowledgeStats,
+  getStorage,
+  KnowledgeStats,
+  reindexKnowledge,
+  searchKnowledge,
+  StorageInfo,
   getHealth,
   getMemories,
   getSystemInfo,
@@ -57,7 +69,9 @@ const SECTIONS = [
   { id: "conexao", label: "Conexão", icon: PlugZap },
   { id: "ia", label: "IA", icon: Bot },
   { id: "agente", label: "Agente local", icon: Monitor },
+  { id: "aprendizado", label: "Aprendizado", icon: BookOpen },
   { id: "memorias", label: "Memórias", icon: Brain },
+  { id: "servidor", label: "Servidor", icon: Server },
   { id: "dados", label: "Dados", icon: Database },
 ];
 
@@ -840,6 +854,222 @@ function DataSection() {
 }
 
 /* ============================================================
+   APRENDIZADO (conteúdo aprendido na aba Aprender)
+============================================================ */
+
+function LearningSection() {
+  const { notify } = useToast();
+  const [stats, setStats] = useState<KnowledgeStats | null>(null);
+  const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [results, setResults] = useState<(Citation & { content: string })[] | null>(null);
+  const [reindexing, setReindexing] = useState(false);
+
+  const loadStats = useCallback(async () => {
+    try {
+      setStats(await getKnowledgeStats());
+    } catch {
+      setStats(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    const first = window.setTimeout(() => void loadStats(), 0);
+    return () => window.clearTimeout(first);
+  }, [loadStats]);
+
+  async function runSearch(event: FormEvent) {
+    event.preventDefault();
+    if (!query.trim()) return;
+    setSearching(true);
+    try {
+      setResults((await searchKnowledge(query.trim())).results);
+    } catch (error) {
+      notify("error", errorMessage(error));
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function reindex() {
+    setReindexing(true);
+    try {
+      const { scheduled } = await reindexKnowledge();
+      notify("success", `${scheduled} item(ns) enviados para reindexação.`);
+      await loadStats();
+    } catch (error) {
+      notify("error", errorMessage(error));
+    } finally {
+      setReindexing(false);
+    }
+  }
+
+  return (
+    <>
+      {stats && (
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            { label: "Conteúdos", value: stats.documents },
+            { label: "Prontos", value: stats.ready },
+            { label: "Trechos indexados", value: stats.chunks },
+            { label: "Com erro", value: stats.errors },
+          ].map((tile) => (
+            <div key={tile.label} className="rounded-2xl border border-[var(--border)] bg-[var(--background-secondary)] p-4">
+              <dt className="text-xs text-[var(--foreground-muted)]">{tile.label}</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums text-[var(--foreground)]">{tile.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {stats && stats.stale > 0 && (
+        <Card>
+          <p className="text-sm text-[var(--foreground)]">
+            {stats.stale} conteúdo(s) foram indexados com outro modelo de embeddings e só aparecem na busca por palavras.
+          </p>
+          <Button className="mt-3" size="sm" variant="primary" loading={reindexing} onClick={() => void reindex()}>
+            <RefreshCw size={13} /> Reindexar tudo
+          </Button>
+        </Card>
+      )}
+      <KnowledgeManager scope="global" showInputs={false} editable onChanged={loadStats} />
+      <Card>
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+          <Search size={15} className="text-[var(--accent)]" aria-hidden /> Testar o que a IA consulta
+        </h3>
+        <form onSubmit={runSearch} className="mt-3 flex gap-2">
+          <input
+            aria-label="Pergunta de teste"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Ex.: como funciona o deploy?"
+            className={inputClass}
+          />
+          <Button type="submit" loading={searching} disabled={!query.trim()}>
+            Buscar
+          </Button>
+        </form>
+        {results && (
+          <ol className="mt-3 flex flex-col gap-2">
+            {results.length === 0 && <p className="text-sm text-[var(--foreground-secondary)]">Nada relevante encontrado.</p>}
+            {results.map((result) => (
+              <li key={result.chunk_id} className="rounded-xl border border-[var(--border)] p-3 text-xs">
+                <p className="font-medium text-[var(--foreground)]">
+                  [{result.n}] {result.document_name}
+                  {result.location && <span className="font-normal text-[var(--foreground-muted)]"> · {result.location}</span>}
+                </p>
+                <p className="mt-1 line-clamp-3 leading-5 text-[var(--foreground-secondary)]">{result.content}</p>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Card>
+    </>
+  );
+}
+
+/* ============================================================
+   SERVIDOR (armazenamento do banco + painel do Umbrel)
+============================================================ */
+
+const UMBREL_KEY = "saite:umbrel-url";
+const DEFAULT_UMBREL = "http://umbrel";
+// Plano gratuito do Supabase: 500 MB de banco.
+const DB_LIMIT_BYTES = 500 * 1024 * 1024;
+
+function ServerSection() {
+  const { notify } = useToast();
+  const [storage, setStorage] = useState<StorageInfo | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [umbrelUrl, setUmbrelUrl] = useState(DEFAULT_UMBREL);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(UMBREL_KEY);
+    const timer = window.setTimeout(() => {
+      if (saved) setUmbrelUrl(saved);
+      getStorage()
+        .then((data) => setStorage(data))
+        .catch((error) => setStorageError(errorMessage(error)));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  function saveUmbrel(event: FormEvent) {
+    event.preventDefault();
+    window.localStorage.setItem(UMBREL_KEY, umbrelUrl.trim() || DEFAULT_UMBREL);
+    notify("success", "Endereço do Umbrel salvo neste aparelho.");
+  }
+
+  const used = storage ? Math.min(100, (storage.database_bytes / DB_LIMIT_BYTES) * 100) : 0;
+
+  return (
+    <>
+      <Card>
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+          <Database size={15} className="text-[var(--accent)]" aria-hidden /> Armazenamento do banco (Supabase)
+        </h3>
+        {storageError ? (
+          <p className="mt-2 text-xs text-[var(--danger)]">{storageError}</p>
+        ) : !storage ? (
+          <p className="mt-2 text-xs text-[var(--foreground-muted)]">Carregando…</p>
+        ) : (
+          <>
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--background-tertiary)]">
+              <div
+                className={cx("h-full rounded-full", used > 80 ? "bg-[var(--danger)]" : "bg-[var(--accent)]")}
+                style={{ width: `${used.toFixed(1)}%` }}
+              />
+            </div>
+            <p className="mt-2 text-xs text-[var(--foreground-secondary)]">
+              {formatBytes(storage.database_bytes)} de 500 MB do plano gratuito ({used.toFixed(1)}%)
+            </p>
+            <dl className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+              {[
+                ["Conhecimento", formatBytes(storage.knowledge_bytes)],
+                ["Mensagens", formatBytes(storage.messages_bytes)],
+                ["Conversas", String(storage.conversations)],
+                ["Projetos", String(storage.projects)],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-xl border border-[var(--border)] p-2.5">
+                  <dt className="text-[var(--foreground-muted)]">{label}</dt>
+                  <dd className="mt-0.5 font-semibold text-[var(--foreground)]">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
+      </Card>
+      <Card>
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+          <Server size={15} className="text-[var(--accent)]" aria-hidden /> Servidor de casa (Umbrel)
+        </h3>
+        <p className="mt-1 text-xs leading-5 text-[var(--foreground-secondary)]">
+          CPU, memória, disco e temperatura do notebook ficam no painel do Umbrel. Abre só com o Tailscale ligado neste aparelho.
+        </p>
+        <form onSubmit={saveUmbrel} className="mt-3 flex flex-wrap gap-2">
+          <input
+            aria-label="Endereço do Umbrel"
+            value={umbrelUrl}
+            onChange={(event) => setUmbrelUrl(event.target.value)}
+            className={cx(inputClass, "min-w-[200px] flex-1")}
+          />
+          <Button type="submit" variant="ghost">
+            Salvar
+          </Button>
+          <a
+            href={umbrelUrl.trim() || DEFAULT_UMBREL}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-sm font-medium text-white hover:opacity-90"
+          >
+            <ExternalLink size={14} /> Abrir painel
+          </a>
+        </form>
+      </Card>
+    </>
+  );
+}
+
+/* ============================================================
    PÁGINA
 ============================================================ */
 
@@ -847,7 +1077,7 @@ export default function SettingsPage() {
   return (
     <div className="h-full overflow-y-auto scroll-smooth">
       <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
-        <PageHeader title="Configurações" description="Conexão, modelo de IA, agente do computador, memórias e dados." />
+        <PageHeader title="Configurações" description="Conexão, modelo de IA, aprendizado, memórias, servidor e dados — tudo editável aqui." />
 
         <nav aria-label="Seções" className="flex flex-wrap gap-1.5">
           {SECTIONS.map((section) => (
@@ -870,8 +1100,14 @@ export default function SettingsPage() {
         <Section id="agente" title="Agente local do computador" icon={Monitor}>
           <AgentSection />
         </Section>
+        <Section id="aprendizado" title="Aprendizado" icon={BookOpen}>
+          <LearningSection />
+        </Section>
         <Section id="memorias" title="Memórias" icon={Brain}>
           <MemoriesSection />
+        </Section>
+        <Section id="servidor" title="Servidor e armazenamento" icon={Server}>
+          <ServerSection />
         </Section>
         <Section id="dados" title="Dados e backup" icon={Database}>
           <DataSection />

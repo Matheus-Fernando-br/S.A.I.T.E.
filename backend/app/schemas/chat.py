@@ -31,6 +31,8 @@ class ConversationUpdate(BaseModel):
     title: str | None = Field(None, min_length=1, max_length=200)
     pinned: bool | None = None
     archived: bool | None = None
+    # Mover para uma pasta/projeto; string vazia tira a conversa do projeto.
+    project_id: str | None = Field(None, max_length=64)
 
 
 class ProjectCreate(BaseModel):
@@ -63,6 +65,32 @@ class URLImport(BaseModel):
     scope: Scope = "global"
     project_id: str | None = None
     conversation_id: str | None = None
+
+
+class URLPreview(BaseModel):
+    url: str = Field(..., min_length=8, max_length=2048)
+
+
+class LearnedCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    subject: str = Field("", max_length=200)
+    summary: str = Field("", max_length=500)
+    content_md: str = Field(..., min_length=1, max_length=200_000)
+    source_type: Literal["file", "url"]
+    url: str | None = Field(None, max_length=2048)
+    mime: str = Field("", max_length=100)
+    size_bytes: int = 0
+    sha256: str = Field("", max_length=64)
+    scope: Scope = "global"
+    project_id: str | None = None
+    conversation_id: str | None = None
+
+
+class LearnedUpdate(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=200)
+    subject: str | None = Field(None, max_length=200)
+    summary: str | None = Field(None, max_length=500)
+    content_md: str | None = Field(None, min_length=1, max_length=200_000)
 
 
 class SearchRequest(BaseModel):

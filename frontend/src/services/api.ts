@@ -220,6 +220,35 @@ export interface KnowledgeDocument {
   fetched_at: string | null;
   created_at: string;
   updated_at: string;
+  subject?: string;
+  summary?: string;
+  content_md?: string | null;
+}
+
+/** Resumo proposto pela IA antes de importar (nada é salvo até confirmar). */
+export interface LearnPreview {
+  title: string;
+  subject: string;
+  summary: string;
+  content_md: string;
+  truncated: boolean;
+  source_chars: number;
+  source_type: "file" | "url";
+  name: string;
+  url: string | null;
+  mime: string;
+  size_bytes: number;
+  sha256: string;
+}
+
+export interface StorageInfo {
+  database_bytes: number;
+  knowledge_bytes: number;
+  messages_bytes: number;
+  documents: number;
+  conversations: number;
+  messages: number;
+  projects: number;
 }
 
 export interface DocumentChunk {
@@ -387,7 +416,7 @@ export async function getMessages(conversationId: string): Promise<Message[]> {
 
 export async function updateConversation(
   conversationId: string,
-  changes: Partial<Pick<Conversation, "title" | "pinned" | "archived">>,
+  changes: Partial<Pick<Conversation, "title" | "pinned" | "archived" | "project_id">>,
 ): Promise<Conversation> {
   return request<Conversation>(`/api/conversations/${conversationId}`, {
     method: "PATCH",
@@ -611,6 +640,56 @@ export async function uploadDocument(
     "/api/knowledge/documents",
     { method: "POST", body: form },
   );
+}
+
+export async function previewFile(file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return request<{ preview: LearnPreview }>("/api/knowledge/preview/file", { method: "POST", body: form });
+}
+
+export async function previewUrl(url: string) {
+  return request<{ preview: LearnPreview }>("/api/knowledge/preview/url", {
+    method: "POST",
+    body: json({ url }),
+  });
+}
+
+export async function createLearned(
+  preview: LearnPreview,
+  scope: Scope,
+  target: { projectId?: string | null } = {},
+) {
+  return request<{ document: KnowledgeDocument }>("/api/knowledge/learned", {
+    method: "POST",
+    body: json({
+      title: preview.title,
+      subject: preview.subject,
+      summary: preview.summary,
+      content_md: preview.content_md,
+      source_type: preview.source_type,
+      url: preview.url,
+      mime: preview.mime,
+      size_bytes: preview.size_bytes,
+      sha256: preview.sha256,
+      scope,
+      project_id: target.projectId || null,
+    }),
+  });
+}
+
+export async function updateLearned(
+  documentId: string,
+  changes: Partial<{ title: string; subject: string; summary: string; content_md: string }>,
+) {
+  return request<{ document: KnowledgeDocument }>(`/api/knowledge/documents/${documentId}`, {
+    method: "PATCH",
+    body: json(changes),
+  });
+}
+
+export async function getStorage() {
+  return request<StorageInfo>("/api/knowledge/storage");
 }
 
 export async function importUrl(

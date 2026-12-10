@@ -3,7 +3,11 @@
 import {
   Archive,
   Bot,
+  ChevronRight,
+  Folder,
+  FolderInput,
   FolderKanban,
+  FolderPlus,
   GraduationCap,
   History,
   LoaderCircle,
@@ -29,10 +33,12 @@ import { useEffect, useState } from "react";
 
 import { useApp } from "@/components/AppProvider";
 import { useTheme } from "@/components/ThemeProvider";
+import Dialog, { PromptDialog } from "@/components/ui/Dialog";
 import { StatusDot } from "@/components/ui/States";
+import { useToast } from "@/components/ui/Toast";
 import { useConversationActions } from "@/components/useConversationActions";
-import { cx } from "@/lib/format";
-import { Conversation, getConversations } from "@/services/api";
+import { cx, errorMessage } from "@/lib/format";
+import { Conversation, createProject, getConversations, getProjects, Project, updateConversation } from "@/services/api";
 
 interface SidebarProps {
   isOpen: boolean;
@@ -59,6 +65,11 @@ export default function Sidebar({ isOpen, onToggle }: SidebarProps) {
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   const [historyError, setHistoryError] = useState(false);
   const [openConversationMenu, setOpenConversationMenu] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
+  const [moving, setMoving] = useState<Conversation | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const { notify } = useToast();
 
   const isDark = theme === "dark";
   // No mobile a barra é uma gaveta e sempre aparece expandida.
@@ -100,9 +111,13 @@ export default function Sidebar({ isOpen, onToggle }: SidebarProps) {
 
     async function loadConversations() {
       try {
-        const data = await getConversations({ allProjects: true, limit: 40 });
+        const [data, folders] = await Promise.all([
+          getConversations({ allProjects: true, limit: 80 }),
+          getProjects().catch(() => [] as Project[]),
+        ]);
         if (!cancelled) {
           setConversations(data);
+          setProjects(folders);
           setHistoryError(false);
         }
       } catch {
@@ -127,7 +142,20 @@ export default function Sidebar({ isOpen, onToggle }: SidebarProps) {
   }, [pathname, searchParams, setMobileNavOpen]);
 
   const pinned = conversations.filter((conversation) => conversation.pinned);
-  const recent = conversations.filter((conversation) => !conversation.pinned);
+  const recent = conversations.filter((conversation) => !conversation.pinned && !conversation.project_id);
+  const inFolder = (projectId: string) =>
+    conversations.filter((conversation) => !conversation.pinned && conversation.project_id === projectId);
+
+  async function moveTo(conversation: Conversation, projectId: string | null) {
+    try {
+      await updateConversation(conversation.id, { project_id: projectId ?? "" });
+      notify("success", projectId ? "Conversa movida para a pasta." : "Conversa removida da pasta.");
+      if (projectId) setOpenFolders((current) => ({ ...current, [projectId]: true }));
+      bumpHistory();
+    } catch (error) {
+      notify("error", errorMessage(error));
+    }
+  }
 
   function renderConversation(conversation: Conversation) {
     const active = conversation.id === activeConversationId;
@@ -181,6 +209,7 @@ export default function Sidebar({ isOpen, onToggle }: SidebarProps) {
             {[
               { label: conversation.pinned ? "Desafixar" : "Fixar", icon: Pin, run: () => actions.togglePin(conversation) },
               { label: "Renomear", icon: Pencil, run: () => actions.rename(conversation) },
+              { label: "Mover para pasta", icon: FolderInput, run: () => setMoving(conversation) },
               { label: "Arquivar", icon: Archive, run: () => actions.toggleArchive(conversation) },
             ].map((item) => (
               <button
@@ -351,6 +380,59 @@ export default function Sidebar({ isOpen, onToggle }: SidebarProps) {
                       <ul className="mb-3 flex flex-col gap-0.5">{pinned.map(renderConversation)}</ul>
                     </>
                   )}
+                  <div className="flex items-center justify-between px-3 pb-1">
+                    <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--foreground-muted)]">Pastas</h2>
+                    <button
+                      type="button"
+                      onClick={() => setCreatingFolder(true)}
+                      aria-label="Nova pasta"
+                      title="Nova pasta"
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--foreground-muted)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--foreground)]"
+                    >
+                      <FolderPlus size={14} />
+                    </button>
+                  </div>
+                  <ul className="mb-3 flex flex-col gap-0.5">
+                    {projects.length === 0 && (
+                      <li className="px-3 py-1 text-xs text-[var(--foreground-muted)]">Crie pastas para organizar conversas.</li>
+                    )}
+                    {projects.map((project) => {
+                      const items = inFolder(project.id);
+                      const open = openFolders[project.id] ?? false;
+                      return (
+                        <li key={project.id}>
+                          <button
+                            type="button"
+                            aria-expanded={open}
+                            onClick={() => setOpenFolders((current) => ({ ...current, [project.id]: !open }))}
+                            className="flex h-8 w-full items-center gap-2 rounded-lg px-3 text-left text-[13px] text-[var(--foreground-secondary)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--foreground)]"
+                          >
+                            <ChevronRight
+                              size={13}
+                              className={cx("shrink-0 transition-transform duration-150", open && "rotate-90")}
+                              aria-hidden
+                            />
+                            <Folder size={14} className="shrink-0 text-[var(--foreground-muted)]" aria-hidden />
+                            <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                            <span className="text-[10px] text-[var(--foreground-muted)]">{items.length}</span>
+                          </button>
+                          {open && (
+                            <ul className="ml-4 flex flex-col gap-0.5 border-l border-[var(--sidebar-border)] pl-1">
+                              {items.map(renderConversation)}
+                              <li>
+                                <Link
+                                  href={`/?p=${project.id}`}
+                                  className="flex h-8 items-center gap-2 rounded-lg px-3 text-xs text-[var(--foreground-muted)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--foreground)]"
+                                >
+                                  <Plus size={12} /> Nova conversa aqui
+                                </Link>
+                              </li>
+                            </ul>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                   <h2 className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--foreground-muted)]">
                     Recentes
                   </h2>
@@ -426,6 +508,72 @@ export default function Sidebar({ isOpen, onToggle }: SidebarProps) {
         </div>
       </aside>
       {dialogs}
+
+      <PromptDialog
+        open={creatingFolder}
+        title="Nova pasta"
+        label="Nome da pasta"
+        confirmLabel="Criar"
+        maxLength={120}
+        onClose={() => setCreatingFolder(false)}
+        onSubmit={async (name) => {
+          try {
+            const project = await createProject({ name });
+            setOpenFolders((current) => ({ ...current, [project.id]: true }));
+            notify("success", `Pasta "${name}" criada.`);
+            bumpHistory();
+          } catch (error) {
+            notify("error", errorMessage(error));
+            throw error;
+          }
+        }}
+      />
+
+      <Dialog
+        open={moving !== null}
+        title="Mover para pasta"
+        description={moving ? <>Escolha onde guardar <strong>{moving.title}</strong>.</> : undefined}
+        onClose={() => setMoving(null)}
+        size="sm"
+      >
+        <ul className="flex flex-col gap-1">
+          {[{ id: null as string | null, name: "Sem pasta" }, ...projects.map((p) => ({ id: p.id as string | null, name: p.name }))].map(
+            (option) => {
+              const current = (moving?.project_id ?? null) === option.id;
+              return (
+                <li key={option.id ?? "none"}>
+                  <button
+                    type="button"
+                    disabled={current}
+                    onClick={() => {
+                      const target = moving;
+                      setMoving(null);
+                      if (target) void moveTo(target, option.id);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-[var(--foreground-secondary)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--foreground)] disabled:opacity-50"
+                  >
+                    <Folder size={15} className="text-[var(--foreground-muted)]" aria-hidden />
+                    <span className="flex-1 truncate">{option.name}</span>
+                    {current && <span className="text-xs text-[var(--foreground-muted)]">atual</span>}
+                  </button>
+                </li>
+              );
+            },
+          )}
+          <li>
+            <button
+              type="button"
+              onClick={() => {
+                setMoving(null);
+                setCreatingFolder(true);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-[var(--accent)] hover:bg-[var(--sidebar-hover)]"
+            >
+              <FolderPlus size={15} aria-hidden /> Nova pasta…
+            </button>
+          </li>
+        </ul>
+      </Dialog>
     </>
   );
 }

@@ -31,6 +31,7 @@ from app.services.knowledge.extract import (
     html_to_sections,
     normalize_text,
 )
+from app.services.knowledge.summarize import SummaryError, markdown_sections, summarize
 from app.services.knowledge.urlfetch import URLFetchError, fetch_url, validate_url
 from app.services.project import NotFoundError, project_service
 from app.services.settings import get_settings
@@ -333,6 +334,12 @@ class KnowledgeService:
 
     async def _load_sections(self, document: dict):
         extra: dict = {}
+        if document.get("content_md"):
+            # Nota aprendida: só o resumo em Markdown é indexado (o original não é guardado).
+            sections = markdown_sections(document["content_md"])
+            if not sections:
+                raise KnowledgeError("O resumo está vazio.")
+            return sections, extra
         if document["source_type"] == "file":
             with get_conn() as conn:
                 row = conn.execute(
@@ -388,6 +395,144 @@ class KnowledgeService:
             )
             return None, None, warning
         return vectors, model, None
+
+    # ------------------------------------------------------- aprender por resumo
+
+    async def preview_file(self, filename: str, data: bytes) -> dict:
+        """Extrai o arquivo e pede à IA um resumo. Nada é salvo até a confirmação."""
+        if len(data) > config.max_upload_bytes:
+            raise KnowledgeError(
+                f"Arquivo maior que o limite de {config.max_upload_bytes // (1024 * 1024)} MB."
+            )
+        try:
+            suffix = detect_type(filename, data)
+            sections = await asyncio.to_thread(extract, filename, data)
+            result = await summarize(sections, f"arquivo {_safe_filename(filename)}")
+        except (ExtractionError, SummaryError) as exc:
+            raise KnowledgeError(str(exc)) from exc
+        return {
+            **result,
+            "source_type": "file",
+            "name": _safe_filename(filename),
+            "url": None,
+            "mime": SUPPORTED[suffix],
+            "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+
+    async def preview_url(self, url: str) -> dict:
+        """Captura a página e pede à IA um resumo. Nada é salvo até a confirmação."""
+        try:
+            normalized, host, _ = validate_url(url)
+            resource = await fetch_url(normalized, config.max_url_bytes)
+            if resource.suffix == ".html":
+                title, sections = await asyncio.to_thread(html_to_sections, decode_text(resource.data))
+                sections = [Section(normalize_text(s.text), s.location) for s in sections]
+                sections = [s for s in sections if s.text]
+                if not sections:
+                    raise KnowledgeError("A página não tem texto extraível (pode depender de JavaScript).")
+            else:
+                title = ""
+                sections = await asyncio.to_thread(extract, f"pagina{resource.suffix}", resource.data)
+            result = await summarize(sections, f"página {normalized}")
+        except (URLFetchError, ExtractionError, SummaryError) as exc:
+            raise KnowledgeError(str(exc)) from exc
+        return {
+            **result,
+            "source_type": "url",
+            "name": normalize_text(title)[:200] if title else host,
+            "url": normalized,
+            "mime": resource.content_type,
+            "size_bytes": len(resource.data),
+            "sha256": hashlib.sha256(resource.data).hexdigest(),
+        }
+
+    def create_learned(
+        self,
+        *,
+        title: str,
+        subject: str,
+        summary: str,
+        content_md: str,
+        source_type: str,
+        url: str | None = None,
+        mime: str = "",
+        size_bytes: int = 0,
+        sha256: str = "",
+        scope: str = "global",
+        project_id: str | None = None,
+        conversation_id: str | None = None,
+    ) -> dict:
+        """Salva a nota confirmada pelo usuário (só o resumo) e agenda a indexação."""
+        if source_type not in {"file", "url"}:
+            raise KnowledgeError("Origem inválida.")
+        if not content_md.strip():
+            raise KnowledgeError("O resumo está vazio.")
+        scope, project_id, conversation_id = resolve_scope(scope, project_id, conversation_id)
+        document_id = new_id()
+        now = now_iso()
+        name = (title.strip() or "Sem título")[:200]
+        with get_conn() as conn:
+            conn.execute(
+                "INSERT INTO documents (id, scope, project_id, conversation_id, source_type, name,"
+                " mime, size_bytes, sha256, url, subject, summary, content_md, status, fetched_at,"
+                " created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+                (
+                    document_id, scope, project_id, conversation_id, source_type, name,
+                    mime[:100], int(size_bytes), sha256[:64], url, subject.strip()[:200],
+                    summary.strip()[:500], content_md.strip(), now if source_type == "url" else None, now, now,
+                ),
+            )
+            log_activity(conn, "document.learned", {"name": name, "scope": scope}, project_id)
+        self.schedule(document_id)
+        return self.get_document(document_id)
+
+    def update_learned(self, document_id: str, **fields) -> dict:
+        """Edita título, assunto, frase ou resumo. Mudou o resumo → reindexa."""
+        document = self.get_document(document_id)
+        changes = {}
+        if fields.get("title") is not None:
+            changes["name"] = fields["title"].strip()[:200] or document["name"]
+        if fields.get("subject") is not None:
+            changes["subject"] = fields["subject"].strip()[:200]
+        if fields.get("summary") is not None:
+            changes["summary"] = fields["summary"].strip()[:500]
+        content_changed = False
+        if fields.get("content_md") is not None:
+            content = fields["content_md"].strip()
+            if not content:
+                raise KnowledgeError("O resumo não pode ficar vazio.")
+            content_changed = content != (document.get("content_md") or "")
+            changes["content_md"] = content
+        if changes:
+            changes["updated_at"] = now_iso()
+            with get_conn() as conn:
+                conn.execute(
+                    f"UPDATE documents SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?",
+                    (*changes.values(), document_id),
+                )
+                if "content_md" in changes:
+                    # Um resumo editado substitui o original (se havia) como fonte da indexação.
+                    conn.execute("DELETE FROM document_blobs WHERE document_id = ?", (document_id,))
+        if content_changed:
+            return self.reprocess(document_id)
+        return self.get_document(document_id)
+
+    def storage(self) -> dict:
+        """Uso do banco: tamanho total e quanto a base de conhecimento ocupa."""
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT pg_database_size(current_database()) AS database_bytes,"
+                " pg_total_relation_size('documents') + pg_total_relation_size('chunks')"
+                "   + pg_total_relation_size('document_blobs') AS knowledge_bytes,"
+                " pg_total_relation_size('messages') AS messages_bytes,"
+                " (SELECT COUNT(*) FROM documents) AS documents,"
+                " (SELECT COUNT(*) FROM conversations) AS conversations,"
+                " (SELECT COUNT(*) FROM messages) AS messages,"
+                " (SELECT COUNT(*) FROM projects WHERE archived = 0) AS projects"
+            ).fetchone()
+        return {key: int(value) for key, value in row.items()}
 
     # ---------------------------------------------------------- atualização/remoção
 
