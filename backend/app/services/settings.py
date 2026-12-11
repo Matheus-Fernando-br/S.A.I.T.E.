@@ -26,6 +26,7 @@ def defaults() -> dict[str, Any]:
         "rag_min_similarity": 0.45,
         "agent_url": config.agent_url,
         "assistant_name": "Athena",
+        "daily_request_limit": 250,
     }
 
 
@@ -44,6 +45,7 @@ RULES: dict[str, Any] = {
     "rag_min_similarity": (float, 0.0, 1.0),
     "agent_url": "optional_url",
     "assistant_name": str,
+    "daily_request_limit": (int, 1, 1_000_000),
 }
 
 

@@ -54,7 +54,7 @@ class Config:
     llm_provider: str = field(default_factory=lambda: _env("SAITE_LLM_PROVIDER", "openai_compatible"))
     llm_base_url: str = field(default_factory=lambda: _env("SAITE_LLM_BASE_URL", GEMINI_OPENAI_URL))
     llm_api_key: str = field(default_factory=lambda: _env("SAITE_LLM_API_KEY"))
-    chat_model: str = field(default_factory=lambda: _env("SAITE_CHAT_MODEL", "gemini-2.5-flash"))
+    chat_model: str = field(default_factory=lambda: _env("SAITE_CHAT_MODEL", "gemini-flash-latest"))
 
     # Embeddings: por padrão o mesmo provedor e a mesma chave do chat.
     embed_provider: str = field(default_factory=lambda: _env("SAITE_EMBED_PROVIDER", ""))

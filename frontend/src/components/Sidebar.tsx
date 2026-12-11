@@ -35,6 +35,7 @@ import { useApp } from "@/components/AppProvider";
 import { useTheme } from "@/components/ThemeProvider";
 import Dialog, { PromptDialog } from "@/components/ui/Dialog";
 import { StatusDot } from "@/components/ui/States";
+import UsageRing from "@/components/UsageRing";
 import { useToast } from "@/components/ui/Toast";
 import { useConversationActions } from "@/components/useConversationActions";
 import { cx, errorMessage } from "@/lib/format";
@@ -49,6 +50,9 @@ const menuItems = [
   { label: "Chat", href: "/", icon: MessageSquare },
   { label: "Aprender", href: "/aprender", icon: GraduationCap },
   { label: "Projetos", href: "/projetos", icon: FolderKanban },
+];
+
+const footerLinks = [
   { label: "Histórico", href: "/historico", icon: History },
   { label: "Configurações", href: "/configuracoes", icon: Settings },
 ];
@@ -400,7 +404,7 @@ export default function Sidebar({ isOpen, onToggle }: SidebarProps) {
                       const items = inFolder(project.id);
                       const open = openFolders[project.id] ?? false;
                       return (
-                        <li key={project.id}>
+                        <li key={project.id} className="group/folder relative">
                           <button
                             type="button"
                             aria-expanded={open}
@@ -414,8 +418,16 @@ export default function Sidebar({ isOpen, onToggle }: SidebarProps) {
                             />
                             <Folder size={14} className="shrink-0 text-[var(--foreground-muted)]" aria-hidden />
                             <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                            <span className="text-[10px] text-[var(--foreground-muted)]">{items.length}</span>
+                            <span className="text-[10px] text-[var(--foreground-muted)] group-hover/folder:invisible">{items.length}</span>
                           </button>
+                          <Link
+                            href={`/projetos?id=${project.id}`}
+                            title="Abrir projeto (instruções, arquivos e memórias)"
+                            aria-label={`Abrir projeto ${project.name}`}
+                            className="absolute right-1.5 top-1 hidden h-6 w-6 items-center justify-center rounded-md text-[var(--foreground-muted)] hover:bg-[var(--sidebar-active)] hover:text-[var(--foreground)] group-hover/folder:flex focus-visible:flex"
+                          >
+                            <FolderKanban size={13} />
+                          </Link>
                           {open && (
                             <ul className="ml-4 flex flex-col gap-0.5 border-l border-[var(--sidebar-border)] pl-1">
                               {items.map(renderConversation)}
@@ -485,26 +497,50 @@ export default function Sidebar({ isOpen, onToggle }: SidebarProps) {
         </div>
 
         {/* =====================================================
-            THEME
+            RODAPÉ: USO DA IA, HISTÓRICO, CONFIGURAÇÕES E TEMA
         ====================================================== */}
-        <div className="shrink-0 border-t border-[var(--sidebar-border)] p-3">
-          <button
-            onClick={toggleTheme}
-            type="button"
-            aria-label={isDark ? "Ativar modo claro" : "Ativar modo escuro"}
-            title={isDark ? "Ativar modo claro" : "Ativar modo escuro"}
-            className={cx(
-              "group flex h-10 w-full items-center rounded-xl text-sm text-[var(--foreground-secondary)] transition-colors hover:bg-[var(--sidebar-hover)] hover:text-[var(--foreground)]",
-              expanded ? "gap-3 px-3" : "justify-center",
-            )}
-          >
-            {isDark ? (
-              <Moon size={18} strokeWidth={1.8} className="shrink-0 transition-transform duration-300 group-hover:-rotate-12" />
-            ) : (
-              <Sun size={18} strokeWidth={1.8} className="shrink-0 transition-transform duration-300 group-hover:rotate-45" />
-            )}
-            {expanded && <span>{isDark ? "Modo escuro" : "Modo claro"}</span>}
-          </button>
+        <div
+          className={cx(
+            "flex shrink-0 items-center border-t border-[var(--sidebar-border)] p-3",
+            expanded ? "justify-between gap-1" : "flex-col gap-2",
+          )}
+        >
+          <UsageRing />
+          <div className={cx("flex items-center gap-1", !expanded && "flex-col")}>
+            {footerLinks.map((item) => {
+              const active = pathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  title={item.label}
+                  aria-label={item.label}
+                  aria-current={active ? "page" : undefined}
+                  className={cx(
+                    "flex h-9 w-9 items-center justify-center rounded-lg transition-colors",
+                    active
+                      ? "bg-[var(--sidebar-active)] text-[var(--accent)]"
+                      : "text-[var(--foreground-secondary)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--foreground)]",
+                  )}
+                >
+                  <item.icon size={18} strokeWidth={1.8} />
+                </Link>
+              );
+            })}
+            <button
+              onClick={toggleTheme}
+              type="button"
+              aria-label={isDark ? "Ativar modo claro" : "Ativar modo escuro"}
+              title={isDark ? "Ativar modo claro" : "Ativar modo escuro"}
+              className="group flex h-9 w-9 items-center justify-center rounded-lg text-[var(--foreground-secondary)] transition-colors hover:bg-[var(--sidebar-hover)] hover:text-[var(--foreground)]"
+            >
+              {isDark ? (
+                <Moon size={18} strokeWidth={1.8} className="transition-transform duration-300 group-hover:-rotate-12" />
+              ) : (
+                <Sun size={18} strokeWidth={1.8} className="transition-transform duration-300 group-hover:rotate-45" />
+              )}
+            </button>
+          </div>
         </div>
       </aside>
       {dialogs}

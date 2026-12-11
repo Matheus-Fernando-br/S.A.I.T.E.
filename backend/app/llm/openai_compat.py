@@ -30,6 +30,19 @@ SETUP_HINT = (
 )
 
 
+def _error_detail(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text[:200].strip()
+    if isinstance(body, list) and body:
+        body = body[0]
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        return str(error.get("message") or "")[:200]
+    return str(error or "")[:200]
+
+
 class OpenAICompatibleProvider:
     name = "openai_compatible"
 
@@ -60,9 +73,10 @@ class OpenAICompatibleProvider:
         if response.status_code < 400:
             return
         if response.status_code == 404:
+            detail = _error_detail(response)
             raise LLMModelNotFoundError(
-                f"Modelo ou rota não encontrada ({model}).",
-                hint="Confira o nome do modelo em Configurações → IA.",
+                f"Modelo ou rota não encontrada ({model})." + (f" O provedor disse: {detail}" if detail else ""),
+                hint="O modelo pode ter sido aposentado. Escolha outro em Configurações → IA.",
             )
         if response.status_code in (401, 403):
             raise LLMError(

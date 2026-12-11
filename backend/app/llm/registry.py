@@ -6,6 +6,7 @@ from app.core.config import config
 from app.llm.base import GenerationOptions, LLMProvider
 from app.llm.ollama import OllamaProvider
 from app.llm.openai_compat import OpenAICompatibleProvider
+from app.llm.usage import CountingProvider
 from app.services.settings import get_settings
 
 
@@ -20,8 +21,8 @@ def set_provider_factory(factory: Callable[[dict], LLMProvider] | None) -> None:
 
 def _build(kind: str, base_url: str, api_key: str) -> LLMProvider:
     if kind == "ollama":
-        return OllamaProvider(base_url)
-    return OpenAICompatibleProvider(base_url, api_key=api_key)
+        return CountingProvider(OllamaProvider(base_url))
+    return CountingProvider(OpenAICompatibleProvider(base_url, api_key=api_key))
 
 
 def get_provider(settings: dict | None = None) -> LLMProvider:

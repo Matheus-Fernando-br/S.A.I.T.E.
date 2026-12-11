@@ -357,6 +357,9 @@ function AISection() {
           <Field label="Similaridade mínima" hint="Trechos menos parecidos que isto são ignorados. Ajuste com “Testar recuperação”.">
             <input type="number" min={0} max={1} step={0.01} value={settings.rag_min_similarity} onChange={(event) => update("rag_min_similarity", Number(event.target.value))} className={inputClass} />
           </Field>
+          <Field label="Limite diário de pedidos" hint="Usado pelo indicador de uso na barra lateral. Confira a cota do seu plano no Google AI Studio.">
+            <input type="number" min={1} max={1000000} value={settings.daily_request_limit} onChange={(event) => update("daily_request_limit", Number(event.target.value))} className={inputClass} />
+          </Field>
           <Field label="Nome da assistente">
             <input maxLength={60} value={settings.assistant_name} onChange={(event) => update("assistant_name", event.target.value)} className={inputClass} />
           </Field>

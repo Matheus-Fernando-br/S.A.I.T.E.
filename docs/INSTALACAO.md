@@ -47,7 +47,7 @@ Render → serviço **S.A.I.T.E.** → **Environment** → *Add Environment Vari
 | `SAITE_ACCESS_PASSWORD` | a senha que você vai usar para entrar no S.A.I.T.E. (longa; não reutilize outra senha) |
 
 Já configuradas (não secretas): `SAITE_LLM_PROVIDER=openai_compatible`,
-`SAITE_LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`, `SAITE_CHAT_MODEL=gemini-2.5-flash`,
+`SAITE_LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`, `SAITE_CHAT_MODEL=gemini-flash-latest`,
 `SAITE_EMBED_MODEL=gemini-embedding-001`, `SAITE_CORS_ORIGINS=https://saite-agent.vercel.app,http://localhost:3000`.
 
 Variáveis antigas (`OPENAI_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY`, `USER_ID`) não são mais usadas e podem ser apagadas.
@@ -77,7 +77,7 @@ Qualquer serviço com API compatível com a da OpenAI funciona; troque as variá
 
 | Provedor | `SAITE_LLM_BASE_URL` | Modelo de chat | Embeddings |
 |---|---|---|---|
-| Google Gemini (padrão) | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash` | `gemini-embedding-001` (mesma chave) |
+| Google Gemini (padrão) | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-flash-latest` | `gemini-embedding-001` (mesma chave) |
 | Groq (modelos abertos, não treina com seus dados) | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` | não oferece: use `SAITE_EMBED_BASE_URL`/`SAITE_EMBED_API_KEY` do Gemini |
 | OpenRouter | `https://openrouter.ai/api/v1` | ex.: `meta-llama/llama-3.3-70b-instruct` | use outro provedor para embeddings |
 | Ollama (desenvolvimento local) | `http://127.0.0.1:11434` com `SAITE_LLM_PROVIDER=ollama` | `qwen2.5:7b` | `bge-m3` |
@@ -129,7 +129,7 @@ cd frontend && SAITE_E2E_PASSWORD=<senha do backend de teste> npm run test:e2e -
 Avaliação do RAG com um modelo real (banco descartável):
 
 ```bash
-cd backend && SAITE_EVAL_DATABASE_URL=postgresql://... python -m eval.rag_eval --chat-model gemini-2.5-flash --embed-model gemini-embedding-001 --base-url https://generativelanguage.googleapis.com/v1beta/openai
+cd backend && SAITE_EVAL_DATABASE_URL=postgresql://... python -m eval.rag_eval --chat-model gemini-flash-latest --embed-model gemini-embedding-001 --base-url https://generativelanguage.googleapis.com/v1beta/openai
 ```
 
 ## 9. Backup e recuperação

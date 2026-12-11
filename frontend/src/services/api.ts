@@ -314,6 +314,15 @@ export interface AISettings {
   rag_min_similarity: number;
   agent_url: string;
   assistant_name: string;
+  daily_request_limit: number;
+}
+
+export interface AIUsage {
+  day: string;
+  requests: number;
+  embeddings: number;
+  limit: number;
+  resets_at: string;
 }
 
 export interface AgentStatus {
@@ -774,6 +783,10 @@ IA LOCAL
 
 export async function getAIStatus() {
   return request<AIStatus>("/api/ai/status");
+}
+
+export async function getUsage() {
+  return request<AIUsage>("/api/ai/usage");
 }
 
 export async function getAISettings() {

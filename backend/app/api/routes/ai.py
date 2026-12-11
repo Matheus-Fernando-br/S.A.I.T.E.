@@ -6,6 +6,7 @@ from fastapi import APIRouter, Body
 from app.core.config import config
 from app.llm.base import LLMError
 from app.llm.registry import generation_options, get_provider
+from app.llm.usage import next_reset, quota_day, today_usage
 from app.services.settings import get_settings, reset_settings, update_settings
 
 
@@ -57,6 +58,19 @@ async def status():
         except LLMError as exc:
             result["error"] = str(exc)
     return result
+
+
+@router.get("/usage")
+def usage():
+    """Pedidos feitos hoje ao provedor de IA e o limite diário configurado."""
+    counts = today_usage()
+    return {
+        "day": quota_day().isoformat(),
+        "requests": counts.get("chat", 0),
+        "embeddings": counts.get("embed", 0),
+        "limit": int(get_settings()["daily_request_limit"]),
+        "resets_at": next_reset().isoformat(),
+    }
 
 
 @router.get("/settings")
