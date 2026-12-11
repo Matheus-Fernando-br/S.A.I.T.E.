@@ -1,11 +1,9 @@
 "use client";
 
 import {
-  BookOpen,
   Bot,
   Brain,
   ExternalLink,
-  Search,
   Server,
   Cpu,
   Database,
@@ -26,7 +24,6 @@ import {
 import { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { useApp } from "@/components/AppProvider";
-import KnowledgeManager from "@/components/KnowledgeManager";
 import Button from "@/components/ui/Button";
 import { Card, EmptyState, ErrorState, inputClass, PageHeader, StatusDot } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
@@ -44,13 +41,8 @@ import {
   getAgentAudit,
   getAISettings,
   getConnection,
-  Citation,
   getDiskUsage,
-  getKnowledgeStats,
   getStorage,
-  KnowledgeStats,
-  reindexKnowledge,
-  searchKnowledge,
   StorageInfo,
   getHealth,
   getMemories,
@@ -69,7 +61,6 @@ const SECTIONS = [
   { id: "conexao", label: "Conexão", icon: PlugZap },
   { id: "ia", label: "IA", icon: Bot },
   { id: "agente", label: "Agente local", icon: Monitor },
-  { id: "aprendizado", label: "Aprendizado", icon: BookOpen },
   { id: "memorias", label: "Memórias", icon: Brain },
   { id: "servidor", label: "Servidor", icon: Server },
   { id: "dados", label: "Dados", icon: Database },
@@ -315,7 +306,7 @@ function AISection() {
           <Field label="Modelo de chat" hint={installed.length ? "Escolha um disponível ou digite outro nome." : undefined}>
             <input list="installed-models" value={settings.chat_model} onChange={(event) => update("chat_model", event.target.value)} className={inputClass} />
           </Field>
-          <Field label="Modelo de embeddings" hint="Trocar exige reindexar (aba Aprender).">
+          <Field label="Modelo de embeddings" hint="Trocar exige reindexar (aba Aprender → Reindexar tudo).">
             <input list="installed-models" value={settings.embed_model} onChange={(event) => update("embed_model", event.target.value)} className={inputClass} />
           </Field>
           <Field
@@ -857,120 +848,6 @@ function DataSection() {
 }
 
 /* ============================================================
-   APRENDIZADO (conteúdo aprendido na aba Aprender)
-============================================================ */
-
-function LearningSection() {
-  const { notify } = useToast();
-  const [stats, setStats] = useState<KnowledgeStats | null>(null);
-  const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [results, setResults] = useState<(Citation & { content: string })[] | null>(null);
-  const [reindexing, setReindexing] = useState(false);
-
-  const loadStats = useCallback(async () => {
-    try {
-      setStats(await getKnowledgeStats());
-    } catch {
-      setStats(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    const first = window.setTimeout(() => void loadStats(), 0);
-    return () => window.clearTimeout(first);
-  }, [loadStats]);
-
-  async function runSearch(event: FormEvent) {
-    event.preventDefault();
-    if (!query.trim()) return;
-    setSearching(true);
-    try {
-      setResults((await searchKnowledge(query.trim())).results);
-    } catch (error) {
-      notify("error", errorMessage(error));
-    } finally {
-      setSearching(false);
-    }
-  }
-
-  async function reindex() {
-    setReindexing(true);
-    try {
-      const { scheduled } = await reindexKnowledge();
-      notify("success", `${scheduled} item(ns) enviados para reindexação.`);
-      await loadStats();
-    } catch (error) {
-      notify("error", errorMessage(error));
-    } finally {
-      setReindexing(false);
-    }
-  }
-
-  return (
-    <>
-      {stats && (
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {[
-            { label: "Conteúdos", value: stats.documents },
-            { label: "Prontos", value: stats.ready },
-            { label: "Trechos indexados", value: stats.chunks },
-            { label: "Com erro", value: stats.errors },
-          ].map((tile) => (
-            <div key={tile.label} className="rounded-2xl border border-[var(--border)] bg-[var(--background-secondary)] p-4">
-              <dt className="text-xs text-[var(--foreground-muted)]">{tile.label}</dt>
-              <dd className="mt-1 text-2xl font-semibold tabular-nums text-[var(--foreground)]">{tile.value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {stats && stats.stale > 0 && (
-        <Card>
-          <p className="text-sm text-[var(--foreground)]">
-            {stats.stale} conteúdo(s) foram indexados com outro modelo de embeddings e só aparecem na busca por palavras.
-          </p>
-          <Button className="mt-3" size="sm" variant="primary" loading={reindexing} onClick={() => void reindex()}>
-            <RefreshCw size={13} /> Reindexar tudo
-          </Button>
-        </Card>
-      )}
-      <KnowledgeManager scope="global" showInputs={false} editable onChanged={loadStats} />
-      <Card>
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
-          <Search size={15} className="text-[var(--accent)]" aria-hidden /> Testar o que a IA consulta
-        </h3>
-        <form onSubmit={runSearch} className="mt-3 flex gap-2">
-          <input
-            aria-label="Pergunta de teste"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Ex.: como funciona o deploy?"
-            className={inputClass}
-          />
-          <Button type="submit" loading={searching} disabled={!query.trim()}>
-            Buscar
-          </Button>
-        </form>
-        {results && (
-          <ol className="mt-3 flex flex-col gap-2">
-            {results.length === 0 && <p className="text-sm text-[var(--foreground-secondary)]">Nada relevante encontrado.</p>}
-            {results.map((result) => (
-              <li key={result.chunk_id} className="rounded-xl border border-[var(--border)] p-3 text-xs">
-                <p className="font-medium text-[var(--foreground)]">
-                  [{result.n}] {result.document_name}
-                  {result.location && <span className="font-normal text-[var(--foreground-muted)]"> · {result.location}</span>}
-                </p>
-                <p className="mt-1 line-clamp-3 leading-5 text-[var(--foreground-secondary)]">{result.content}</p>
-              </li>
-            ))}
-          </ol>
-        )}
-      </Card>
-    </>
-  );
-}
-
-/* ============================================================
    SERVIDOR (armazenamento do banco + painel do Umbrel)
 ============================================================ */
 
@@ -1080,7 +957,7 @@ export default function SettingsPage() {
   return (
     <div className="h-full overflow-y-auto scroll-smooth">
       <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
-        <PageHeader title="Configurações" description="Conexão, modelo de IA, aprendizado, memórias, servidor e dados — tudo editável aqui." />
+        <PageHeader title="Configurações" description="Conexão, modelo de IA, agente local, memórias, servidor e dados. O conteúdo aprendido fica na aba Aprender." />
 
         <nav aria-label="Seções" className="flex flex-wrap gap-1.5">
           {SECTIONS.map((section) => (
@@ -1102,9 +979,6 @@ export default function SettingsPage() {
         </Section>
         <Section id="agente" title="Agente local do computador" icon={Monitor}>
           <AgentSection />
-        </Section>
-        <Section id="aprendizado" title="Aprendizado" icon={BookOpen}>
-          <LearningSection />
         </Section>
         <Section id="memorias" title="Memórias" icon={Brain}>
           <MemoriesSection />
