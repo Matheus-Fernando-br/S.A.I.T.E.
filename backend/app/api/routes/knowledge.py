@@ -77,13 +77,13 @@ async def preview_url(payload: URLPreview):
 
 
 @router.post("/learned")
-def create_learned(payload: LearnedCreate):
+async def create_learned(payload: LearnedCreate):
     """Confirma a importação: salva só o resumo e indexa para consulta."""
     return {"document": knowledge_service.create_learned(**payload.model_dump())}
 
 
 @router.patch("/documents/{document_id}")
-def update_learned(document_id: str, payload: LearnedUpdate):
+async def update_learned(document_id: str, payload: LearnedUpdate):
     """Edita título, assunto, frase ou resumo (resumo alterado é reindexado)."""
     return {"document": knowledge_service.update_learned(document_id, **payload.model_dump())}
 

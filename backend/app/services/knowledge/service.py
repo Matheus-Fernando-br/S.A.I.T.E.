@@ -566,14 +566,25 @@ class KnowledgeService:
         return len(ids)
 
     def recover_interrupted(self) -> int:
-        """Ao iniciar, documentos que estavam em processamento voltam para erro recuperável."""
+        """Ao iniciar, retoma o que ficou na fila.
+
+        Resumos aprendidos (``content_md``) já estão no banco e são reprocessados
+        sozinhos; os demais voltam para erro recuperável (o original pode faltar).
+        """
         with get_conn() as conn:
             cursor = conn.execute(
                 "UPDATE documents SET status = 'error',"
                 " error = 'Processamento interrompido (servidor reiniciado). Use Reprocessar.'"
-                " WHERE status IN ('pending', 'processing')"
+                " WHERE status IN ('pending', 'processing') AND content_md IS NULL"
             )
-            return cursor.rowcount
+            failed = cursor.rowcount
+            rows = conn.execute(
+                "SELECT id FROM documents"
+                " WHERE status IN ('pending', 'processing') AND content_md IS NOT NULL"
+            ).fetchall()
+        for row in rows:
+            self.schedule(row["id"])
+        return failed + len(rows)
 
 
 knowledge_service = KnowledgeService()
